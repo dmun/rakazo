@@ -17,6 +17,10 @@ describe("modelMark", () => {
     expect(modelMark({ provider: "openai-compatible", modelId: "gpt-5.4" })).toBe(
       modelMark({ provider: "openai" }),
     );
+    expect(modelMark({ provider: "mistral-vibe-cli" })).toBe(modelMark({ provider: "mistral" }));
+    expect(modelMark({ provider: "openai-compatible", modelId: "devstral-2" })).toBe(
+      modelMark({ provider: "mistral" }),
+    );
   });
 
   it("has no mark for a maker it does not know", () => {

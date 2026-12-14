@@ -339,6 +339,60 @@ defines, the run's error lists the ones it does. Bots on Kimi Code can use their
 and see the images people send when the model takes images. Usage counts against your Kimi plan or
 provider, and Rakazo shows no cost for these runs. Your use is covered by Kimi's own terms.
 
+## Mistral Vibe CLI
+
+A server that only you use can run its bots through Mistral AI's official Vibe CLI (`vibe-acp`), so
+a Mistral subscription that includes Vibe works for your bots and draws from your Vibe allowance
+rather than separate API billing. For each turn Rakazo starts `vibe-acp` on the server and talks to
+it over the Agent Client Protocol, as described for [OpenCode](#opencode-cli): the CLI runs the
+bot's turn with Rakazo's instructions as its whole system prompt and only Rakazo's tools and
+approvals, while Rakazo keeps the chat and memory. Vibe's own built-in tools, connectors, hooks,
+MCP servers and skills stay off, and a turn in which it tries to use a tool of its own is stopped.
+Rakazo never reads or refreshes your Mistral sign-in.
+
+What it needs:
+
+- The API and worker running directly on your own computer as the same OS user as the CLI — either
+  the desktop app's native **This computer** stack on Apple Silicon macOS or a source checkout. As
+  with Antigravity, this is only for your own machine: hosted Rakazo, multi-account servers, and
+  Docker-based stacks do not include or offer it.
+- Mistral Vibe (`vibe-acp`) on that user's `PATH` (including `~/.local/bin`).
+- One account on the server, as with the other CLI routes.
+
+Rakazo runs Mistral Vibe with its own profile, `.rakazo-mistral-vibe` in that user's home, so your
+everyday Vibe settings stay out of the bots. Sign in to it once as that user. If
+`.rakazo-mistral-vibe` already exists, check that it is a private directory owned by that user
+before signing in: use mode `700` on macOS and Linux and replace any symlink with a directory. On
+macOS or Linux, run:
+
+```sh
+mkdir -p -m 700 "$HOME/.rakazo-mistral-vibe"
+VIBE_HOME="$HOME/.rakazo-mistral-vibe" vibe-acp --setup
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$env:VIBE_HOME = "$HOME\.rakazo-mistral-vibe"; vibe-acp --setup
+```
+
+Once signed in, open **Settings → Models**, choose **Add provider → Mistral (Vibe CLI)**, pick a
+model from the list the CLI offers, and choose **Connect**. Rakazo verifies the CLI and lists its
+models without sending a prompt or enabling any CLI tools.
+
+For a source-checkout deployment default, you can also configure it in `.env`:
+
+```env
+PI_DEFAULT_PROVIDER=mistral-vibe-cli
+PI_DEFAULT_CREDENTIALS=host
+PI_DEFAULT_MODEL=<a model the CLI offers>
+```
+
+Each turn takes only the profile's model settings, and the chat continues Vibe's session from its
+previous turn. Bots on Mistral Vibe can use their computer's screen and see the images people send
+when the model takes images. Usage counts against your Mistral Vibe plan, and Rakazo shows no cost
+for these runs. Your use is covered by Mistral's own terms.
+
 ## Ollama Cloud
 
 In **Settings → Models**, choose **Ollama Cloud**, paste an API key from ollama.com, then choose a model from the list that loads. This uses an OpenAI-compatible connection with no environment configuration, and stays available when `RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC=0`. `RAKAZO_MODEL_PROVIDER_ALLOWLIST` without `ollama-cloud` removes the preset, and with `RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC=0` its host exemption too; see [Limiting model providers](#limiting-model-providers).

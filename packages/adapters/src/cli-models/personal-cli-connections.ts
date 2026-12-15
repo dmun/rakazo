@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 import type { ModelCatalogEntry } from "@rakazo/contracts";
 import { ConnectionSetupError } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
@@ -20,7 +22,7 @@ type PersonalCliConnectionInfo = {
   connection: NonNullable<ModelProviderDefinition["cliConnection"]>;
 };
 
-export type PersonalCliHostCheck = () => boolean;
+export type PersonalCliHostCheck = (descriptor?: Pick<AcpAgentDescriptor, "command">) => boolean;
 export type PersonalCliProber = (
   descriptor: AcpAgentDescriptor,
   options?: { signal?: AbortSignal },
@@ -37,16 +39,46 @@ export function connectablePersonalCli(provider: string): PersonalCliConnectionI
   return { descriptor, connection };
 }
 
+function isCommandOnPath(command: string): boolean {
+  const pathKey =
+    process.platform === "win32" && !("PATH" in process.env) && "Path" in process.env
+      ? "Path"
+      : "PATH";
+  const dirs = new Set((process.env[pathKey] ?? "").split(delimiter).filter(Boolean));
+  dirs.add(join(homedir(), ".local", "bin"));
+  const names =
+    process.platform === "win32" && !/\.[a-z0-9]+$/i.test(command)
+      ? [command, `${command}.exe`, `${command}.cmd`, `${command}.bat`]
+      : [command];
+  for (const dir of dirs) {
+    for (const name of names) {
+      try {
+        accessSync(join(dir, name), constants.X_OK);
+        return true;
+      } catch {
+        // Keep checking the remaining PATH entries.
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Personal local CLI connections run on the user's own host OS (desktop native stack or source
- * checkout), never inside Docker containers that lack the host CLI binary and OS keychain.
+ * checkout), or inside a container that explicitly ships the CLI binary on PATH. Stock Docker
+ * images lack the CLI binary and stay ineligible.
  */
-export function isPersonalCliHostEligible(): boolean {
-  return (
-    !existsSync("/.dockerenv") &&
-    !existsSync("/run/.containerenv") &&
-    process.env.RAKAZO_LOOPBACK_HOST !== "host.docker.internal"
-  );
+export function isPersonalCliHostEligible(
+  descriptor?: Pick<AcpAgentDescriptor, "command">,
+  options?: { inContainer?: boolean },
+): boolean {
+  const inContainer =
+    options?.inContainer ??
+    (existsSync("/.dockerenv") ||
+      existsSync("/run/.containerenv") ||
+      process.env.RAKAZO_LOOPBACK_HOST === "host.docker.internal");
+  if (!inContainer) return true;
+  return descriptor ? isCommandOnPath(descriptor.command) : false;
 }
 
 export function personalCliHostRefusal(descriptor: Pick<AcpAgentDescriptor, "label">): string {
@@ -74,7 +106,7 @@ export async function personalCliCatalogEntries(deps: {
     const info = connectablePersonalCli(descriptor.id);
     if (!info) continue;
     if (!modelProviderAllowed(allowlist, descriptor.id)) continue;
-    if (!hostEligible()) continue;
+    if (!hostEligible(descriptor)) continue;
     entries.push({
       provider: descriptor.id,
       providerName: info.connection.displayName,
@@ -122,7 +154,7 @@ export async function assertPersonalCliAvailable(
   const refusal = await personalCliAccessCheck(deps)();
   if (refusal) throw new ConnectionSetupError(refusal);
   const hostEligible = deps.hostEligible ?? isPersonalCliHostEligible;
-  if (!hostEligible()) {
+  if (!hostEligible(info.descriptor)) {
     throw new ConnectionSetupError(personalCliHostRefusal(info.descriptor));
   }
   return info;

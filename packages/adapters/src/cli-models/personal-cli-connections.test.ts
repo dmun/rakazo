@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentRunRequest, AgentRuntime } from "@rakazo/adapter-kit";
 import { ConnectionSetupError } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
@@ -15,6 +18,7 @@ import { MISTRAL_VIBE_CLI_PROVIDER_ID } from "../providers/agent-cli/mistral-vib
 import { PERSONAL_CLI_BILLING_REFUSAL, PERSONAL_CLI_SHARED_REFUSAL } from "./personal-access.js";
 import {
   connectablePersonalCli,
+  isPersonalCliHostEligible,
   personalCliCatalogEntries,
   probePersonalCliModels,
 } from "./personal-cli-connections.js";
@@ -105,6 +109,22 @@ describe("personalCliCatalogEntries", () => {
         hostEligible: () => true,
       }),
     ).toEqual([]);
+  });
+  it("allows a personal CLI inside a container only when its executable is installed", () => {
+    const binDir = mkdtempSync(join(tmpdir(), "rakazo-cli-bin-"));
+    try {
+      const binary = join(binDir, "vibe-acp");
+      writeFileSync(binary, "#!/bin/sh\n");
+      if (process.platform !== "win32") chmodSync(binary, 0o755);
+      vi.stubEnv("PATH", binDir);
+      vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", binDir);
+
+      expect(isPersonalCliHostEligible({ command: "vibe-acp" }, { inContainer: true })).toBe(true);
+      expect(isPersonalCliHostEligible({ command: "agy" }, { inContainer: true })).toBe(false);
+      expect(isPersonalCliHostEligible(undefined, { inContainer: true })).toBe(false);
+    } finally {
+      rmSync(binDir, { recursive: true, force: true });
+    }
   });
 });
 

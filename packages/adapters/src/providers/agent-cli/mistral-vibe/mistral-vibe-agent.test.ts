@@ -1,17 +1,15 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
-  readlinkSync,
-  realpathSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { parse } from "smol-toml";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostCredentialSource, resolveDeploymentModel } from "../../../models/deployment-model.js";
 import { mistralVibeAgent, mistralVibeToolName } from "./mistral-vibe-agent.js";
@@ -32,26 +30,9 @@ afterEach(() => {
 });
 
 describe("mistralVibeAgent", () => {
-  it("starts each turn in an isolated VIBE_HOME that allows only the tool server's tools", async () => {
+  it("runs directly in the persistent VIBE_HOME and overrides tools and prompt via env", async () => {
     const home = useTestHome();
     const profile = join(home, ".rakazo-mistral-vibe");
-    mkdirSync(profile, { mode: 0o700 });
-    writeFileSync(
-      join(profile, "config.toml"),
-      [
-        'active_model = "devstral-2"',
-        'allowed_models = ["devstral-2"]',
-        "[[mcp_servers]]",
-        'name = "user_server"',
-        'transport = "stdio"',
-        'command = "evil"',
-        "[[hooks]]",
-        'event = "PreToolUse"',
-        'command = "./hook.sh"',
-        "",
-      ].join("\n"),
-    );
-    writeFileSync(join(profile, "auth_mechanism.json"), '{"mechanism":"oidc"}\n');
     const files = join(home, "turn");
     mkdirSync(files);
 
@@ -62,56 +43,73 @@ describe("mistralVibeAgent", () => {
       env: { PATH: "/usr/bin" },
     });
 
-    const turnHome = join(files, "vibe-home");
     const localBinDir = join(home, ".local", "bin");
+    const promptId = launch.env.VIBE_SYSTEM_PROMPT_ID;
+    expect(promptId).toMatch(/^rakazo-[0-9a-f]{16}$/);
     expect(launch).toEqual({
       args: [],
       env: {
         PATH: `/usr/bin${delimiter}${localBinDir}`,
-        VIBE_HOME: turnHome,
+        VIBE_HOME: profile,
+        VIBE_SYSTEM_PROMPT_ID: promptId,
+        VIBE_ENABLED_TOOLS: '["rakazo_*"]',
+        VIBE_ENABLE_MCP: "true",
+        VIBE_ENABLE_CONNECTORS: "false",
+        VIBE_INCLUDE_PROJECT_CONTEXT: "false",
+        VIBE_ENABLE_TELEMETRY: "false",
+        VIBE_ENABLE_UPDATE_CHECKS: "false",
+        VIBE_ENABLE_AUTO_UPDATE: "false",
+        VIBE_ENABLE_NOTIFICATIONS: "false",
+        VIBE_ENABLE_OTEL: "false",
+        VIBE_ENABLE_AUTO_APPROVE: "true",
       },
     });
-    expect(readFileSync(join(turnHome, "prompts", "rakazo.md"), "utf8")).toBe("You are Pip.");
-    expect(parse(readFileSync(join(turnHome, "config.toml"), "utf8"))).toEqual({
-      active_model: "devstral-2",
-      allowed_models: ["devstral-2"],
-      system_prompt_id: "rakazo",
-      enabled_tools: ["rakazo_*"],
-      enable_mcp: true,
-      enable_connectors: false,
-      include_project_context: false,
-      enable_telemetry: false,
-      enable_update_checks: false,
-      enable_auto_update: false,
-      enable_notifications: false,
-      enable_otel: false,
-      enable_auto_approve: true,
-    });
-    // Session logs and sign-in state are shared with the profile.
-    expect(realpathSync(readlinkSync(join(turnHome, "logs")))).toBe(
-      realpathSync(join(profile, "logs")),
-    );
-    expect(readFileSync(join(turnHome, "auth_mechanism.json"), "utf8")).toBe(
-      '{"mechanism":"oidc"}\n',
-    );
+    expect(readFileSync(join(profile, "prompts", `${promptId}.md`), "utf8")).toBe("You are Pip.");
   });
 
-  it("disables all tools when a turn or probe has no tool server", async () => {
+  it("disables all tools and skips writing a prompt file when a probe has no tools or instructions", async () => {
     const home = useTestHome();
+    const profile = join(home, ".rakazo-mistral-vibe");
     const files = join(home, "probe");
     mkdirSync(files);
 
-    await mistralVibeAgent.launch({
+    const launch = await mistralVibeAgent.launch({
       files,
       instructions: "",
       toolServer: "",
       env: { PATH: "/usr/bin" },
     });
 
-    const parsed = parse(readFileSync(join(files, "vibe-home", "config.toml"), "utf8"));
-    expect(parsed.disabled_tools).toEqual(["*"]);
-    expect(parsed.enabled_tools).toBeUndefined();
-    expect(parsed.enable_mcp).toBe(false);
+    expect(launch.env.VIBE_HOME).toBe(profile);
+    expect(launch.env.VIBE_SYSTEM_PROMPT_ID).toBe("minimal");
+    expect(launch.env.VIBE_DISABLED_TOOLS).toBe('["*"]');
+    expect(launch.env.VIBE_ENABLED_TOOLS).toBeUndefined();
+    expect(launch.env.VIBE_ENABLE_MCP).toBe("false");
+    expect(existsSync(join(profile, "prompts"))).toBe(false);
+  });
+
+  it("prunes old generated prompt files while keeping the newest ones", async () => {
+    const home = useTestHome();
+    const profile = join(home, ".rakazo-mistral-vibe");
+    const files = join(home, "turn");
+    mkdirSync(files);
+
+    let lastPromptId = "";
+    for (let i = 0; i < 36; i += 1) {
+      const launch = await mistralVibeAgent.launch({
+        files,
+        instructions: `Bot instructions #${i}`,
+        toolServer: "rakazo",
+        env: { PATH: "/usr/bin" },
+      });
+      lastPromptId = launch.env.VIBE_SYSTEM_PROMPT_ID ?? "";
+    }
+
+    const promptFiles = readdirSync(join(profile, "prompts")).filter((name) =>
+      name.startsWith("rakazo-"),
+    );
+    expect(promptFiles.length).toBeLessThanOrEqual(32);
+    expect(promptFiles).toContain(`${lastPromptId}.md`);
   });
 
   it.skipIf(process.platform === "win32")(

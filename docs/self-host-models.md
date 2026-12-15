@@ -388,10 +388,12 @@ PI_DEFAULT_CREDENTIALS=host
 PI_DEFAULT_MODEL=<a model the CLI offers>
 ```
 
-Each turn takes only the profile's model settings, and the chat continues Vibe's session from its
-previous turn. Bots on Mistral Vibe can use their computer's screen and see the images people send
-when the model takes images. Usage counts against your Mistral Vibe plan, and Rakazo shows no cost
-for these runs. Your use is covered by Mistral's own terms.
+Rakazo starts `vibe-acp` with `VIBE_HOME` pointed directly at `.rakazo-mistral-vibe` so Vibe can
+manage its own sign-in refreshes and session logs in place (including headless file-backed OIDC
+tokens in containers), while passing per-turn tool filters and the bot's instructions through
+`VIBE_*` environment variables. Bots on Mistral Vibe can use their computer's screen and see the
+images people send when the model takes images. Usage counts against your Mistral Vibe plan, and
+Rakazo shows no cost for these runs. Your use is covered by Mistral's own terms.
 
 ## Ollama Cloud
 
